@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, where } from "firebase/firestore";
 import styles from "./page.module.css";
 import {
@@ -121,6 +121,26 @@ function rememberSet(key: string, value: Set<string>) {
   window.localStorage.setItem(key, JSON.stringify([...value]));
 }
 
+function getCollectionUrl(collectionId: string) {
+  const url = new URL(window.location.href);
+  url.pathname = "/";
+  url.search = "";
+  url.hash = "";
+  url.searchParams.set("collection", collectionId);
+  return url;
+}
+
+function updateCollectionUrl(collectionId: string | null) {
+  const url = new URL(window.location.href);
+  const currentCollectionId = url.searchParams.get("collection");
+  if (collectionId === currentCollectionId) return;
+
+  if (collectionId) url.searchParams.set("collection", collectionId);
+  else url.searchParams.delete("collection");
+  url.hash = "";
+  window.history.pushState(null, "", `${url.pathname}${url.search}`);
+}
+
 export default function Home() {
   const [view, setView] = useState<"wall" | "shelf">("wall");
   const [pieces, setPieces] = useState<Piece[]>([]);
@@ -145,6 +165,7 @@ export default function Home() {
   const [holdingPieceId, setHoldingPieceId] = useState<string | null>(null);
   const [timeMood, setTimeMood] = useState<TimeMood>("day");
   const [isDraggingShelf, setIsDraggingShelf] = useState(false);
+  const [sharedCollectionId, setSharedCollectionId] = useState<string | null>(null);
   const shelfRef = useRef<HTMLDivElement>(null);
   const shelfDrag = useRef({ active: false, moved: false, startX: 0, scrollLeft: 0 });
   const holdTimer = useRef<number | null>(null);
@@ -294,7 +315,10 @@ export default function Home() {
   useEffect(() => {
     document.body.style.overflow = selected ? "hidden" : "";
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSelected(null);
+      if (event.key === "Escape") {
+        setSelected(null);
+        updateCollectionUrl(null);
+      }
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => {
@@ -303,8 +327,9 @@ export default function Home() {
     };
   }, [selected]);
 
-  const openPiece = (piece: Piece) => {
+  const openPiece = useCallback((piece: Piece, syncCollectionUrl = true) => {
     setSelected(piece);
+    if (syncCollectionUrl && !piece.id.startsWith("__test_")) updateCollectionUrl(piece.collection);
     if (piece.id.startsWith("__test_")) {
       setPreparedPieces((current) => {
         const next = new Set(current);
@@ -320,12 +345,63 @@ export default function Home() {
       rememberSet(VISITED_STORAGE_KEY, next);
       return next;
     });
-  };
+  }, []);
 
   const openCollection = (collectionId: string) => {
     const firstPiece = pieces.find((piece) => piece.collection === collectionId);
     if (firstPiece) openPiece(firstPiece);
   };
+
+  const closeReader = () => {
+    setSelected(null);
+    updateCollectionUrl(null);
+  };
+
+  const shareCollection = async (archiveCollection: ArchiveCollection) => {
+    const url = getCollectionUrl(archiveCollection.id).toString();
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: `${archiveCollection.title} — Marginalia`,
+          text: archiveCollection.subtitle || `Read ${archiveCollection.title} in the Marginalia archive.`,
+          url,
+        });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        window.prompt("Copy this collection link:", url);
+      }
+      setSharedCollectionId(archiveCollection.id);
+      window.setTimeout(() => {
+        setSharedCollectionId((current) => current === archiveCollection.id ? null : current);
+      }, 1800);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        window.prompt("Copy this collection link:", url);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (archiveStatus !== "ready") return;
+
+    const openLinkedCollection = () => {
+      const collectionId = new URL(window.location.href).searchParams.get("collection");
+      if (!collectionId) {
+        setSelected(null);
+        return;
+      }
+
+      setView("shelf");
+      if (selected?.collection === collectionId) return;
+      const firstPiece = pieces.find((piece) => piece.collection === collectionId);
+      if (firstPiece) openPiece(firstPiece, false);
+    };
+
+    openLinkedCollection();
+    window.addEventListener("popstate", openLinkedCollection);
+    return () => window.removeEventListener("popstate", openLinkedCollection);
+  }, [archiveStatus, openPiece, pieces, selected?.collection]);
 
   const drift = () => {
     if (wallPieces.length === 0) return;
@@ -415,7 +491,6 @@ export default function Home() {
         createdAt: serverTimestamp(),
       });
     } catch {
-      // The private, local mark remains even if the anonymous signal cannot be delivered.
     }
   };
 
@@ -747,13 +822,13 @@ export default function Home() {
 
       {selected && (
         <div className={styles.reader} role="dialog" aria-modal="true" aria-labelledby="reader-title">
-          <button className={styles.readerBackdrop} onClick={() => setSelected(null)} aria-label="Close reader" />
+          <button className={styles.readerBackdrop} onClick={closeReader} aria-label="Close reader" />
           <article
             className={`${styles.readerBook} ${styles[`personality${getCollectionPersonality(selected.collection)}`]}`}
             style={{ "--collection-color": activeCollection?.color ?? "#756b5f" } as React.CSSProperties}
           >
             <header className={styles.readerHeader}>
-              <button className={styles.closeButton} onClick={() => setSelected(null)}>
+              <button className={styles.closeButton} onClick={closeReader}>
                 <span aria-hidden="true">←</span> Put it back
               </button>
               <p>{selected.date}{selected.time ? ` · ${selected.time}` : ""}</p>
@@ -778,15 +853,20 @@ export default function Home() {
                 <p className={styles.readerKicker}>Entry {String(selectedIndex + 1).padStart(2, "0")}</p>
                 <h2 id="reader-title">{selected.title}</h2>
                 <div className={styles.poem}>{selected.body}</div>
-                {!selected.id.startsWith("__test_") && <button
-                  className={`${styles.reachedButton} ${reachedPieces.has(selected.id) ? styles.reached : ""}`}
-                  aria-pressed={reachedPieces.has(selected.id)}
-                  onClick={() => void markReached(selected.id)}
-                  disabled={reachedPieces.has(selected.id)}
-                >
-                  <span aria-hidden="true">{reachedPieces.has(selected.id) ? "●" : "○"}</span>
-                  {reachedPieces.has(selected.id) ? "Kept with me" : "This reached me"}
-                </button>}
+                {!selected.id.startsWith("__test_") && <div className={styles.readerActions}>
+                  <button
+                    className={`${styles.reachedButton} ${reachedPieces.has(selected.id) ? styles.reached : ""}`}
+                    aria-pressed={reachedPieces.has(selected.id)}
+                    onClick={() => void markReached(selected.id)}
+                    disabled={reachedPieces.has(selected.id)}
+                  >
+                    <span aria-hidden="true">{reachedPieces.has(selected.id) ? "●" : "○"}</span>
+                    {reachedPieces.has(selected.id) ? "Kept with me" : "This reached me"}
+                  </button>
+                  {activeCollection && <button className={styles.readerShare} onClick={() => void shareCollection(activeCollection)}>
+                    {sharedCollectionId === activeCollection.id ? "Link ready" : "Share"}
+                  </button>}
+                </div>}
               </div>
             </div>
             <footer className={styles.readerFooter}>

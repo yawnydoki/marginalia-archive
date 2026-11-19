@@ -1240,6 +1240,22 @@
 .closeButton, .readerFooter button { background: transparent; text-transform: uppercase; }
 .closeButton:hover, .readerFooter button:hover { color: #1e1c18; }
 
+.readerShare {
+  padding: 11px 16px;
+  border: 1px solid rgba(39,37,32,.28);
+  border-radius: 99px;
+  background: transparent;
+  color: #5f5a52;
+  font: inherit;
+  font-size: 9px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 180ms ease, color 180ms ease;
+}
+
+.readerShare:hover { border-color: #48423a; color: #302d28; }
+
 .bookSpread {
   display: grid;
   flex: 1;
@@ -1365,6 +1381,16 @@
 .reachedButton.reached { border-color: #5b4939; background: #5b4939; color: #f5eee1; }
 .reachedButton:disabled { cursor: default; opacity: 1; }
 
+.readerActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 42px;
+}
+
+.readerActions .reachedButton { margin-top: 0; }
+
 .pageProgress {
   display: flex;
   align-items: center;
@@ -1466,7 +1492,7 @@
     padding: 7px 0;
     font-size: 8px;
   }
-  .readerHeader > p:first-of-type { display: none; }
+  .readerHeader > p { display: none; }
   .bookSpread { display: block; flex: 1; min-height: 0; overflow: hidden; }
   .readerVerso { display: none; }
   .readerRecto { height: 100%; min-height: 0; padding: 50px 22px 72px; }
