@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
+import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import {
   addDoc,
   collection,
@@ -34,12 +34,14 @@ type StatusFilter = "all" | "draft" | "published";
 function getErrorMessage(error: unknown) {
   if (typeof error === "object" && error && "code" in error) {
     const code = String(error.code);
-    if (code.includes("invalid-credential")) return "That email or password was not accepted.";
+    if (code.includes("invalid-credential")) return "That passphrase was not accepted.";
     if (code.includes("too-many-requests")) return "Too many attempts. Wait a moment and try again.";
     if (code.includes("permission-denied")) return "Firestore denied this action. Deploy the latest security rules.";
   }
   return "Something interrupted the request. Please try again.";
 }
+
+const studioOwnerEmail = process.env.NEXT_PUBLIC_STUDIO_OWNER_EMAIL?.trim() ?? "";
 
 function toDraft(piece: Piece): PieceDraft {
   return {
@@ -59,14 +61,12 @@ function toDraft(piece: Piece): PieceDraft {
 
 export default function StudioPage() {
   const [studioState, setStudioState] = useState<StudioState>(isFirebaseConfigured ? "checking" : "unconfigured");
-  const [user, setUser] = useState<User | null>(null);
   const [pieces, setPieces] = useState<Piece[]>([]);
   const [collections, setCollections] = useState<ArchiveCollection[]>([]);
   const [responseCounts, setResponseCounts] = useState<Record<string, number>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<PieceDraft>({ ...emptyPiece });
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [passphrase, setPassphrase] = useState("");
   const [message, setMessage] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
@@ -85,7 +85,6 @@ export default function StudioPage() {
     const services = getFirebaseServices();
     if (!services) return;
     return onAuthStateChanged(services.auth, (nextUser) => {
-      setUser(nextUser);
       setStudioState(nextUser ? "signed-in" : "signed-out");
     });
   }, []);
@@ -264,10 +263,14 @@ export default function StudioPage() {
     event.preventDefault();
     const services = getFirebaseServices();
     if (!services) return;
+    if (!studioOwnerEmail) {
+      setMessage("Add NEXT_PUBLIC_STUDIO_OWNER_EMAIL to .env.local, then restart the site.");
+      return;
+    }
     setMessage("");
     try {
-      await signInWithEmailAndPassword(services.auth, email.trim(), password);
-      setPassword("");
+      await signInWithEmailAndPassword(services.auth, studioOwnerEmail, passphrase);
+      setPassphrase("");
     } catch (error) {
       setMessage(getErrorMessage(error));
     }
@@ -375,11 +378,10 @@ export default function StudioPage() {
           <div>
             <p className={styles.kicker}>Marginalia · private studio</p>
             <h1>The room behind the archive.</h1>
-            <p>Sign in with the owner account created in Firebase Authentication.</p>
+            <p>Enter the word kept for this room.</p>
           </div>
           <form onSubmit={handleLogin}>
-            <label>Email<input type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
-            <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
+            <label>Passphrase<input type="password" autoComplete="current-password" value={passphrase} onChange={(event) => setPassphrase(event.target.value)} autoFocus required /></label>
             {message && <p className={styles.formMessage} role="alert">{message}</p>}
             <button type="submit">Enter the studio</button>
           </form>
@@ -394,7 +396,7 @@ export default function StudioPage() {
       <header className={styles.studioHeader}>
         <div><p className={styles.kicker}>Marginalia · private studio</p><h1>Writing desk</h1></div>
         <div className={styles.account}>
-          <span>{user?.email}</span>
+          <span>Owner session</span>
           <Link href="/">View archive ↗</Link>
           <button onClick={() => { const services = getFirebaseServices(); if (services) void signOut(services.auth); }}>Sign out</button>
         </div>
