@@ -13,6 +13,8 @@ export type Piece = {
   collection: string;
   excerpt: string;
   body: string;
+  number: number | null;
+  reachCount: number;
   tone: PieceTone;
   size: PieceSize;
   interaction: PieceInteraction;
@@ -20,7 +22,7 @@ export type Piece = {
   updatedAt?: { toMillis?: () => number } | null;
 };
 
-export type PieceDraft = Omit<Piece, "id" | "updatedAt">;
+export type PieceDraft = Omit<Piece, "id" | "updatedAt" | "reachCount">;
 
 export type ArchiveCollection = {
   id: string;
@@ -46,6 +48,7 @@ export const emptyPiece: PieceDraft = {
   collection: "",
   excerpt: "",
   body: "",
+  number: null,
   tone: "random",
   size: "random",
   interaction: "random",
@@ -72,12 +75,23 @@ export function pieceFromDocument(id: string, data: Record<string, unknown>): Pi
     collection: typeof data.collection === "string" ? data.collection : "",
     excerpt: typeof data.excerpt === "string" ? data.excerpt : "",
     body: typeof data.body === "string" ? data.body : "",
+    number: typeof data.number === "number" && Number.isFinite(data.number) && data.number > 0
+      ? Math.floor(data.number)
+      : null,
+    reachCount: typeof data.reachCount === "number" && Number.isFinite(data.reachCount) && data.reachCount > 0
+      ? Math.floor(data.reachCount)
+      : 0,
     tone: isTone(data.tone) ? data.tone : "random",
     size: isSize(storedSize) ? storedSize : "random",
     interaction: isInteraction(data.interaction) ? data.interaction : "random",
     published: data.published === true,
     updatedAt: typeof data.updatedAt === "object" ? (data.updatedAt as Piece["updatedAt"]) : null,
   };
+}
+
+export function formatPieceNumber(piece: Pick<Piece, "id" | "number">) {
+  if (piece.number) return `M–${String(piece.number).padStart(3, "0")}`;
+  return `M–${piece.id.slice(0, 4).toUpperCase()}`;
 }
 
 const resolvedPieceTones: ResolvedPieceTone[] = ["paper", "ink", "rose", "blue", "sage", "clay"];

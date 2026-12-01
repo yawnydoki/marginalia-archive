@@ -52,6 +52,7 @@ function toDraft(piece: Piece): PieceDraft {
     collection: piece.collection,
     excerpt: piece.excerpt,
     body: piece.body,
+    number: piece.number,
     tone: piece.tone,
     size: piece.size,
     interaction: piece.interaction,
@@ -203,8 +204,10 @@ export default function StudioPage() {
     const savingVersion = editVersion.current;
     setIsSaving(true);
     if (!quiet) setMessage("");
+    const assignedNumber = draft.number ?? Math.max(0, ...pieces.map((piece) => piece.number ?? 0)) + 1;
     const payload = {
       ...draft,
+      number: assignedNumber,
       published,
       title: draft.title.trim(),
       excerpt: draft.excerpt.trim(),
@@ -225,6 +228,8 @@ export default function StudioPage() {
       const savedPiece: Piece = {
         id: pieceId,
         ...draft,
+        number: assignedNumber,
+        reachCount: selectedPiece?.reachCount ?? 0,
         published,
         title: payload.title,
         excerpt: payload.excerpt,
@@ -232,7 +237,7 @@ export default function StudioPage() {
         updatedAt: { toMillis: () => savedAt },
       };
       setPieces((current) => sortPieces([savedPiece, ...current.filter((piece) => piece.id !== savedPiece.id)]));
-      setDraft((current) => ({ ...current, published }));
+      setDraft((current) => ({ ...current, number: assignedNumber, published }));
       setLastSavedAt(new Date());
       if (editVersion.current === savingVersion) setIsDirty(false);
       if (!quiet) setMessage(published ? "Published changes saved." : "Draft saved privately.");
@@ -241,7 +246,7 @@ export default function StudioPage() {
     } finally {
       setIsSaving(false);
     }
-  }, [draft, selectedId]);
+  }, [draft, pieces, selectedId, selectedPiece]);
 
   useEffect(() => {
     if (!selectedId || !isDirty || isSaving || draft.published) return;
@@ -454,7 +459,6 @@ export default function StudioPage() {
             <label>Time written<input type="time" value={draft.time} onChange={(event) => updateField("time", event.target.value)} /></label>
             <label>Tone<select value={draft.tone} onChange={(event) => updateField("tone", event.target.value as PieceDraft["tone"])}><option value="random">Randomized</option><option value="paper">Paper</option><option value="ink">Ink</option><option value="rose">Rose</option><option value="blue">Blue</option><option value="sage">Sage</option><option value="clay">Clay</option></select></label>
             <label>Card size<select value={draft.size} onChange={(event) => updateField("size", event.target.value as PieceDraft["size"])}><option value="random">Randomized</option><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
-            <label>Opening interaction<select value={draft.interaction} onChange={(event) => updateField("interaction", event.target.value as PieceDraft["interaction"])}><option value="random">Randomized</option><option value="none">Normal card</option><option value="hold">Hold</option><option value="uncover">Uncover</option><option value="turn">Turn over</option></select></label>
           </div>
 
           <label>Excerpt<textarea className={styles.excerptField} value={draft.excerpt} onChange={(event) => updateField("excerpt", event.target.value)} placeholder="A short line for the archive wall." /></label>

@@ -3,7 +3,13 @@ import "@fontsource-variable/fraunces/standard.css";
 import "@fontsource-variable/fraunces/standard-italic.css";
 import "./globals.css";
 
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL
+  ?? (process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID
+    ? `https://${process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID}.web.app`
+    : "http://localhost:3000");
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: "Marginalia — A Living Archive",
   description: "Poems, letters, and fragments kept here instead of sent.",
 };
