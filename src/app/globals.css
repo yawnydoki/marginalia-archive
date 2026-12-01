@@ -1,6 +1,8 @@
 :root {
   --font-serif: "Fraunces Variable", "Arial Narrow", serif;
   --font-sans: "Lucida Console", "Courier New", monospace;
+  --font-typewriter: "Special Elite", "Courier New", monospace;
+  --font-handwritten: "Caveat Variable", "Segoe Print", cursive;
 }
 
 * { box-sizing: border-box; padding: 0; margin: 0; }

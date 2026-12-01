@@ -7,6 +7,8 @@ import {
   collectionFromDocument,
   formatPieceNumber,
   pieceFromDocument,
+  resolvePieceLettering,
+  resolvePieceSurface,
   resolvePieceTone,
   sortCollections,
   sortPieces,
@@ -22,6 +24,7 @@ const REACHED_STORAGE_KEY = "marginalia.reached";
 const VISITOR_STORAGE_KEY = "marginalia.visitor";
 const TEST_COLLECTION_ID = "__test_interactions";
 const REACH_COUNT_THRESHOLD = 5;
+const WALL_BATCH_SIZE = 24;
 
 const developmentTestCollection: ArchiveCollection | null = process.env.NODE_ENV === "development" ? {
   id: TEST_COLLECTION_ID,
@@ -41,9 +44,12 @@ const developmentTestPieces: Piece[] = process.env.NODE_ENV === "development" ? 
     excerpt: "One gesture. Nothing stands between the visitor and the page.",
     body: "This is the normal opening.\n\nOne click carries the visitor directly into the reader.",
     number: null,
+    order: -4000,
     reachCount: 0,
     tone: "paper",
     size: "medium",
+    surface: "paper",
+    lettering: "editorial",
     interaction: "none",
     published: true,
   },
@@ -57,9 +63,12 @@ const developmentTestPieces: Piece[] = process.env.NODE_ENV === "development" ? 
     excerpt: "Some pages ask for a moment of pressure before they give way.",
     body: "This page opens only after a deliberate hold.\n\nRelease too soon and it remains where it was.",
     number: null,
+    order: -3000,
     reachCount: 0,
     tone: "sage",
     size: "medium",
+    surface: "notes",
+    lettering: "handwritten",
     interaction: "hold",
     published: true,
   },
@@ -73,9 +82,12 @@ const developmentTestPieces: Piece[] = process.env.NODE_ENV === "development" ? 
     excerpt: "A folded surface, a small seal, and something kept underneath.",
     body: "The first gesture breaks the seal.\n\nThe second opens what it was protecting.",
     number: null,
+    order: -2000,
     reachCount: 0,
     tone: "rose",
     size: "large",
+    surface: "plain",
+    lettering: "typewriter",
     interaction: "uncover",
     published: true,
   },
@@ -89,9 +101,12 @@ const developmentTestPieces: Piece[] = process.env.NODE_ENV === "development" ? 
     excerpt: "The other side knows how this page should begin.",
     body: "Turn the card once to find its reverse.\n\nA second gesture opens the complete page.",
     number: null,
+    order: -1000,
     reachCount: 0,
     tone: "blue",
     size: "medium",
+    surface: "notes",
+    lettering: "typewriter",
     interaction: "turn",
     published: true,
   },
@@ -104,10 +119,8 @@ function getStableSeed(id: string) {
 function getPresentationProfile(id: string) {
   const seed = getStableSeed(id);
   return {
-    variant: seed % 6,
-    tilt: ((seed % 13) - 6) * 0.18,
+    tilt: ((seed % 13) - 6) * 0.1,
     grain: 0.08 + (seed % 5) * 0.025,
-    size: (["small", "medium", "large"] as const)[Math.floor(seed / 3) % 3],
   };
 }
 
@@ -244,7 +257,9 @@ export default function Home() {
   const [sharedPieceId, setSharedPieceId] = useState<string | null>(null);
   const [reachingPieceId, setReachingPieceId] = useState<string | null>(null);
   const [reachError, setReachError] = useState<string | null>(null);
+  const [visibleWallCount, setVisibleWallCount] = useState(WALL_BATCH_SIZE);
   const shelfRef = useRef<HTMLDivElement>(null);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
   const readerDialogRef = useRef<HTMLDivElement>(null);
   const driftDialogRef = useRef<HTMLDivElement>(null);
   const readerSwipeStart = useRef<{ x: number; y: number } | null>(null);
@@ -314,6 +329,25 @@ export default function Home() {
     () => showTestEntries ? [...developmentTestPieces, ...pieces] : pieces,
     [pieces, showTestEntries],
   );
+  const renderedWallPieces = useMemo(
+    () => wallPieces.slice(0, visibleWallCount),
+    [visibleWallCount, wallPieces],
+  );
+  const hasMoreWallPieces = renderedWallPieces.length < wallPieces.length;
+
+  useEffect(() => {
+    if (!hasMoreWallPieces || !loadMoreRef.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleWallCount((current) => Math.min(current + WALL_BATCH_SIZE, wallPieces.length));
+        }
+      },
+      { rootMargin: "700px 0px" },
+    );
+    observer.observe(loadMoreRef.current);
+    return () => observer.disconnect();
+  }, [hasMoreWallPieces, wallPieces.length]);
 
   const visibleCollections = useMemo(
     () => showTestEntries && developmentTestCollection ? [developmentTestCollection, ...collections] : collections,
@@ -338,6 +372,8 @@ export default function Home() {
   const collectionPieceIndex = selected
     ? collectionPieces.findIndex((piece) => piece.id === selected.id)
     : -1;
+  const selectedSurface = selected ? resolvePieceSurface(selected.surface, selected.id) : "paper";
+  const selectedLettering = selected ? resolvePieceLettering(selected.lettering, selected.id) : "editorial";
 
   const driftSeed = driftPiece ? getStableSeed(driftPiece.id) : 0;
   const driftCollection = driftPiece
@@ -589,7 +625,7 @@ export default function Home() {
         <section className={styles.archive} aria-label="Archive">
           {process.env.NODE_ENV === "development" && (
             <div className={`${styles.sectionMeta} ${styles.wallDevTools}`}>
-              <button onClick={() => setShowTestEntries((current) => !current)}>{showTestEntries ? "Hide test entries" : "Show test entries"}</button>
+              <button onClick={() => { setShowTestEntries((current) => !current); setVisibleWallCount(WALL_BATCH_SIZE); }}>{showTestEntries ? "Hide test entries" : "Show test entries"}</button>
             </div>
           )}
           {archiveStatus === "loading" && (
@@ -617,11 +653,16 @@ export default function Home() {
             </div>
           )}
           {archiveStatus === "ready" && wallPieces.length > 0 && <div className={styles.masonry}>
-            {wallPieces.map((piece, index) => {
+            {renderedWallPieces.map((piece, index) => {
               const profile = getPresentationProfile(piece.id);
               const tone = resolvePieceTone(piece.tone, piece.id);
+              const surface = resolvePieceSurface(piece.surface, piece.id);
+              const lettering = resolvePieceLettering(piece.lettering, piece.id);
               const pieceCollection = visibleCollections.find((item) => item.id === piece.collection);
               const isVisited = visitedPieces.has(piece.id);
+              const cardExcerpt = piece.excerpt.trim()
+                || piece.body.split(/\r?\n/).find((line) => line.trim())?.trim()
+                || "";
               const cardStyle = {
                 "--card-tilt": `${profile.tilt}deg`,
                 "--grain-opacity": profile.grain,
@@ -631,22 +672,29 @@ export default function Home() {
               return (
                 <article
                   key={piece.id}
-                  className={`${styles.card} ${styles[tone]} ${styles[piece.size === "random" ? profile.size : piece.size]} ${styles[`variant${profile.variant}`]} ${styles[`personality${getCollectionPersonality(piece.collection)}`]} ${isVisited ? styles.visited : ""}`}
+                  className={[
+                    styles.card,
+                    styles[tone],
+                    surface === "paper" ? null : styles[`surface_${surface}`],
+                    lettering === "editorial" ? null : styles[`lettering_${lettering}`],
+                    isVisited ? styles.visited : null,
+                  ].filter(Boolean).join(" ")}
                   style={cardStyle}
                 >
                   <button className={styles.cardOpen} onClick={() => openPiece(piece)} aria-label={`Read: ${piece.title}`}>
                     <span className={styles.cardFace}>
-                      <span className={styles.cardNumber}>{formatPieceNumber(piece)}</span>
-                      <span className={styles.cardKind}>{pieceCollection?.title ?? "Unfiled"}</span>
                       <span className={styles.cardBody}>
                         <strong>{piece.title}</strong>
-                        {profile.variant !== 4 && <span>{piece.excerpt}</span>}
-                      </span>
-                      <span className={styles.cardDate}>
-                        {piece.date}{piece.time ? ` · ${piece.time}` : ""}
+                        {cardExcerpt && <span>{cardExcerpt}</span>}
                       </span>
                     </span>
                   </button>
+                  <footer className={styles.cardMeta}>
+                    <span className={styles.cardKind}>{pieceCollection?.title ?? "Unfiled"}</span>
+                    <span className={styles.cardDate}>
+                      {piece.date}{piece.time ? ` · ${piece.time}` : ""}
+                    </span>
+                  </footer>
                   <button className={styles.cardShare} onClick={() => void sharePiece(piece)} aria-label={`Share: ${piece.title}`} title={sharedPieceId === piece.id ? "Link copied" : "Share"}>
                     {sharedPieceId === piece.id ? (
                       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12.5 4.2 4.2L19 7" /></svg>
@@ -658,6 +706,12 @@ export default function Home() {
               );
             })}
           </div>}
+          {archiveStatus === "ready" && hasMoreWallPieces && (
+            <div ref={loadMoreRef} className={styles.wallLoader}>
+              <span>Showing {renderedWallPieces.length} of {wallPieces.length}</span>
+              <button onClick={() => setVisibleWallCount((current) => Math.min(current + WALL_BATCH_SIZE, wallPieces.length))}>Load more</button>
+            </div>
+          )}
         </section>
       ) : (
         <section className={styles.shelfRoom} aria-labelledby="shelf-heading">
@@ -680,7 +734,7 @@ export default function Home() {
               const count = pieces.filter((piece) => piece.collection === collection.id).length;
               return (
                 <button
-                  className={`${styles.book} ${styles[`personality${getCollectionPersonality(collection.id)}`]}`}
+                  className={[styles.book, styles[`personality${getCollectionPersonality(collection.id)}`]].filter(Boolean).join(" ")}
                   style={{ "--book-color": collection.color } as React.CSSProperties}
                   key={collection.id}
                   onClick={() => openCollection(collection.id)}
@@ -731,7 +785,12 @@ export default function Home() {
         <div ref={readerDialogRef} className={styles.reader} role="dialog" aria-modal="true" aria-labelledby="reader-title" tabIndex={-1}>
           <button className={styles.readerBackdrop} tabIndex={-1} onClick={closeReader} aria-label="Close reader" />
           <article
-            className={`${styles.readerBook} ${styles[`personality${getCollectionPersonality(selected.collection)}`]}`}
+            className={[
+              styles.readerBook,
+              selectedSurface === "paper" ? null : styles[`surface_${selectedSurface}`],
+              selectedLettering === "editorial" ? null : styles[`lettering_${selectedLettering}`],
+              styles[`personality${getCollectionPersonality(selected.collection)}`],
+            ].filter(Boolean).join(" ")}
             style={{ "--collection-color": activeCollection?.color ?? "#756b5f" } as React.CSSProperties}
             onTouchStart={startReaderSwipe}
             onTouchEnd={endReaderSwipe}

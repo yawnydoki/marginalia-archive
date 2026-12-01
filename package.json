@@ -13,7 +13,9 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@fontsource-variable/caveat": "^5.3.0",
     "@fontsource-variable/fraunces": "^5.3.0",
+    "@fontsource/special-elite": "^5.3.0",
     "firebase": "12.18.0",
     "next": "^16.4.5",
     "react": "19.3.0",

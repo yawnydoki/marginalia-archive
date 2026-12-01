@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type DragEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import {
   addDoc,
@@ -11,12 +11,15 @@ import {
   onSnapshot,
   serverTimestamp,
   updateDoc,
+  writeBatch,
 } from "firebase/firestore";
 import {
   collectionFromDocument,
   emptyCollection,
   emptyPiece,
   pieceFromDocument,
+  resolvePieceLettering,
+  resolvePieceSurface,
   resolvePieceTone,
   sortCollections,
   sortPieces,
@@ -55,6 +58,8 @@ function toDraft(piece: Piece): PieceDraft {
     number: piece.number,
     tone: piece.tone,
     size: piece.size,
+    surface: piece.surface,
+    lettering: piece.lettering,
     interaction: piece.interaction,
     published: piece.published,
   };
@@ -80,6 +85,9 @@ export default function StudioPage() {
   const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
   const [collectionDraft, setCollectionDraft] = useState<CollectionDraft>({ ...emptyCollection });
   const [collectionMessage, setCollectionMessage] = useState("");
+  const [draggedPieceId, setDraggedPieceId] = useState<string | null>(null);
+  const [dragOverPieceId, setDragOverPieceId] = useState<string | null>(null);
+  const [isReordering, setIsReordering] = useState(false);
   const editVersion = useRef(0);
 
   useEffect(() => {
@@ -152,6 +160,7 @@ export default function StudioPage() {
       return matchesSearch && matchesStatus;
     });
   }, [pieces, search, statusFilter]);
+  const canReorder = !search.trim() && statusFilter === "all" && filteredPieces.length > 1;
 
   const counts = useMemo(() => {
     const content = draft.body.trim();
@@ -163,7 +172,10 @@ export default function StudioPage() {
   }, [draft.body]);
 
   const publishedCount = pieces.filter((piece) => piece.published).length;
-  const previewTone = resolvePieceTone(draft.tone, selectedId ?? "new-entry");
+  const previewSeed = selectedId ?? "new-entry";
+  const previewTone = resolvePieceTone(draft.tone, previewSeed);
+  const previewSurface = resolvePieceSurface(draft.surface, previewSeed);
+  const previewLettering = resolvePieceLettering(draft.lettering, previewSeed);
 
   const updateField = <Key extends keyof PieceDraft>(field: Key, value: PieceDraft[Key]) => {
     editVersion.current += 1;
@@ -205,9 +217,11 @@ export default function StudioPage() {
     setIsSaving(true);
     if (!quiet) setMessage("");
     const assignedNumber = draft.number ?? Math.max(0, ...pieces.map((piece) => piece.number ?? 0)) + 1;
+    const assignedOrder = selectedPiece?.order ?? Math.max(0, ...pieces.map((piece) => piece.order ?? 0)) + 1000;
     const payload = {
       ...draft,
       number: assignedNumber,
+      order: assignedOrder,
       published,
       title: draft.title.trim(),
       excerpt: draft.excerpt.trim(),
@@ -229,6 +243,7 @@ export default function StudioPage() {
         id: pieceId,
         ...draft,
         number: assignedNumber,
+        order: assignedOrder,
         reachCount: selectedPiece?.reachCount ?? 0,
         published,
         title: payload.title,
@@ -295,6 +310,73 @@ export default function StudioPage() {
     } catch (error) {
       setMessage(getErrorMessage(error));
     }
+  };
+
+  const reorderPiece = async (sourceId: string, targetId: string) => {
+    if (sourceId === targetId || isReordering) return;
+    const services = getFirebaseServices();
+    if (!services) return;
+
+    const previousPieces = sortPieces(pieces);
+    const sourceIndex = previousPieces.findIndex((piece) => piece.id === sourceId);
+    const targetIndex = previousPieces.findIndex((piece) => piece.id === targetId);
+    if (sourceIndex < 0 || targetIndex < 0) return;
+
+    const reordered = [...previousPieces];
+    const [moved] = reordered.splice(sourceIndex, 1);
+    reordered.splice(targetIndex, 0, moved);
+    const movedIndex = reordered.findIndex((piece) => piece.id === sourceId);
+    const previous = reordered[movedIndex - 1] ?? null;
+    const next = reordered[movedIndex + 1] ?? null;
+    const allOrdered = reordered.every((piece) => piece.order !== null);
+    const gapIsTooSmall = previous?.order !== null && previous?.order !== undefined
+      && next?.order !== null && next?.order !== undefined
+      && next.order - previous.order < .001;
+
+    setIsReordering(true);
+    setMessage("");
+    try {
+      if (!allOrdered || gapIsTooSmall) {
+        const normalized = reordered.map((piece, index) => ({ ...piece, order: (index + 1) * 1000 }));
+        setPieces(normalized);
+        for (let start = 0; start < normalized.length; start += 450) {
+          const batch = writeBatch(services.db);
+          normalized.slice(start, start + 450).forEach((piece) => {
+            batch.update(doc(services.db, "pieces", piece.id), { order: piece.order });
+          });
+          await batch.commit();
+        }
+      } else {
+        const nextOrder = previous?.order !== null && previous?.order !== undefined
+          ? next?.order !== null && next?.order !== undefined
+            ? (previous.order + next.order) / 2
+            : previous.order + 1000
+          : next?.order !== null && next?.order !== undefined
+            ? next.order - 1000
+            : 1000;
+        const optimistic = reordered.map((piece) => piece.id === sourceId ? { ...piece, order: nextOrder } : piece);
+        setPieces(sortPieces(optimistic));
+        await updateDoc(doc(services.db, "pieces", sourceId), { order: nextOrder });
+      }
+      setMessage("Archive order updated.");
+    } catch (error) {
+      setPieces(previousPieces);
+      setMessage(getErrorMessage(error));
+    } finally {
+      setIsReordering(false);
+      setDraggedPieceId(null);
+      setDragOverPieceId(null);
+    }
+  };
+
+  const startPieceDrag = (event: DragEvent<HTMLDivElement>, pieceId: string) => {
+    if (!canReorder || isReordering) {
+      event.preventDefault();
+      return;
+    }
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", pieceId);
+    setDraggedPieceId(pieceId);
   };
 
   const openNewCollection = () => {
@@ -419,17 +501,31 @@ export default function StudioPage() {
               <option value="all">All entries</option><option value="draft">Drafts</option><option value="published">Published</option>
             </select>
             <button onClick={openNewCollection}>Manage collections</button>
+            <p className={styles.orderHint}>{canReorder ? isReordering ? "Saving archive order…" : "Drag entries to arrange the public wall" : "Clear search and show all entries to reorder"}</p>
           </div>
           <div className={styles.pieceList}>
             {filteredPieces.length === 0 && <p className={styles.emptyList}>{pieces.length ? "No entries match this view." : "No pieces yet. Begin with a blank page."}</p>}
             {filteredPieces.map((piece) => {
               const itemCollection = collections.find((item) => item.id === piece.collection);
               return (
-                <button key={piece.id} className={piece.id === selectedId ? styles.selectedPiece : ""} onClick={() => selectPiece(piece)}>
-                  <span>{piece.published ? "Public" : "Draft"}</span>
-                  <strong>{piece.title}</strong>
-                  <small>{piece.kind} · {itemCollection?.title ?? "Unfiled"}{responseCounts[piece.id] ? ` · ${responseCounts[piece.id]} reached` : ""}</small>
-                </button>
+                <div
+                  key={piece.id}
+                  className={`${styles.pieceRow} ${piece.id === draggedPieceId ? styles.draggingPiece : ""} ${piece.id === dragOverPieceId ? styles.dragOverPiece : ""}`}
+                  draggable={canReorder && !isReordering}
+                  onDragStart={(event) => startPieceDrag(event, piece.id)}
+                  onDragOver={(event) => { if (!canReorder || piece.id === draggedPieceId) return; event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDragOverPieceId(piece.id); }}
+                  onDragLeave={() => setDragOverPieceId((current) => current === piece.id ? null : current)}
+                  onDrop={(event) => { event.preventDefault(); const sourceId = draggedPieceId ?? event.dataTransfer.getData("text/plain"); if (sourceId) void reorderPiece(sourceId, piece.id); }}
+                  onDragEnd={() => { setDraggedPieceId(null); setDragOverPieceId(null); }}
+                  title={canReorder ? "Drag to reorder" : undefined}
+                >
+                  <button className={`${styles.pieceSelect} ${piece.id === selectedId ? styles.selectedPiece : ""}`} onClick={() => selectPiece(piece)}>
+                    <span>{piece.published ? "Public" : "Draft"}</span>
+                    <strong>{piece.title}</strong>
+                    <small>{piece.kind} · {itemCollection?.title ?? "Unfiled"}{responseCounts[piece.id] ? ` · ${responseCounts[piece.id]} reached` : ""}</small>
+                  </button>
+                  {canReorder && <span className={styles.dragHandle} aria-hidden="true">⋮⋮</span>}
+                </div>
               );
             })}
           </div>
@@ -458,7 +554,8 @@ export default function StudioPage() {
             <label>Display date<input value={draft.date} onChange={(event) => updateField("date", event.target.value)} /></label>
             <label>Time written<input type="time" value={draft.time} onChange={(event) => updateField("time", event.target.value)} /></label>
             <label>Tone<select value={draft.tone} onChange={(event) => updateField("tone", event.target.value as PieceDraft["tone"])}><option value="random">Randomized</option><option value="paper">Paper</option><option value="ink">Ink</option><option value="rose">Rose</option><option value="blue">Blue</option><option value="sage">Sage</option><option value="clay">Clay</option></select></label>
-            <label>Card size<select value={draft.size} onChange={(event) => updateField("size", event.target.value as PieceDraft["size"])}><option value="random">Randomized</option><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
+            <label>Surface<select value={draft.surface} onChange={(event) => updateField("surface", event.target.value as PieceDraft["surface"])}><option value="random">Randomized</option><option value="paper">Paper grain</option><option value="notes">Notes lines</option><option value="plain">Clean paper</option></select></label>
+            <label>Lettering<select value={draft.lettering} onChange={(event) => updateField("lettering", event.target.value as PieceDraft["lettering"])}><option value="random">Randomized</option><option value="editorial">Editorial serif</option><option value="typewriter">Typewriter</option><option value="handwritten">Handwritten</option></select></label>
           </div>
 
           <label>Excerpt<textarea className={styles.excerptField} value={draft.excerpt} onChange={(event) => updateField("excerpt", event.target.value)} placeholder="A short line for the archive wall." /></label>
@@ -478,7 +575,7 @@ export default function StudioPage() {
         {showPreview && (
           <aside className={styles.preview}>
             <p className={styles.kicker}>Reader preview · {activeCollection?.title ?? "Unfiled"}</p>
-            <div className={`${styles.previewPaper} ${styles[`tone_${previewTone}`]}`}>
+            <div className={`${styles.previewPaper} ${styles[`tone_${previewTone}`]} ${styles[`surface_${previewSurface}`]} ${previewLettering === "editorial" ? "" : styles[`lettering_${previewLettering}`]}`}>
               <span>{draft.kind} · {draft.date || "Undated"}{draft.time ? ` · ${draft.time}` : ""}</span>
               <h2>{draft.title || "Untitled"}</h2>
               <div>{draft.body || "The page is still quiet."}</div>

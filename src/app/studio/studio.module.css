@@ -194,10 +194,24 @@
   cursor: pointer;
 }
 
+.orderHint {
+  grid-column: 1 / -1;
+  color: #777066;
+  font-size: 7px;
+  letter-spacing: .11em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
 .pieceList { display: grid; gap: 7px; max-height: calc(100vh - 248px); overflow: auto; }
-.pieceList > button { display: grid; gap: 7px; padding: 15px 14px; border: 1px solid transparent; background: rgba(255,255,255,.15); color: inherit; text-align: left; cursor: pointer; }
-.pieceList > button:hover,
+.pieceRow { position: relative; transition: opacity 150ms ease, transform 180ms ease; }
+.pieceSelect { display: grid; width: 100%; gap: 7px; padding: 15px 32px 15px 14px; border: 1px solid transparent; background: rgba(255,255,255,.15); color: inherit; text-align: left; cursor: pointer; }
+.pieceRow:hover .pieceSelect,
 .pieceList .selectedPiece { border-color: rgba(39,37,32,.28); background: #ebe4d8; }
+.dragHandle { position: absolute; top: 50%; right: 10px; color: #746c62; font-size: 13px !important; letter-spacing: -3px !important; transform: translateY(-50%); cursor: grab; user-select: none; }
+.pieceRow:active .dragHandle { cursor: grabbing; }
+.draggingPiece { opacity: .38; transform: scale(.985); }
+.dragOverPiece::before { position: absolute; z-index: 2; top: -4px; right: 0; left: 0; height: 2px; background: #5f574d; content: ""; }
 .pieceList span { color: #786f65; font-size: 7px; letter-spacing: .14em; text-transform: uppercase; }
 .pieceList strong { font-family: var(--font-serif); font-size: 18px; font-weight: 520; line-height: 1.05; }
 .pieceList small { color: #817a70; font-size: 7px; letter-spacing: .11em; text-transform: uppercase; }
@@ -253,15 +267,51 @@
 
 .preview { padding: 30px 24px; background: #292723; color: #ddd6c9; }
 .preview .kicker { color: #999187; }
-.previewPaper { min-height: 560px; margin-top: 24px; padding: 34px 28px; background: #f1eadc; color: #2d2923; box-shadow: 0 20px 44px rgba(0,0,0,.22); }
+.previewPaper { --preview-surface: #f1eadc; min-height: 560px; margin-top: 24px; padding: 34px 28px; background: var(--preview-surface); color: #2d2923; box-shadow: 0 20px 44px rgba(0,0,0,.22); }
 .previewPaper > span { font-size: 7px; letter-spacing: .13em; text-transform: uppercase; opacity: .62; }
 .previewPaper h2 { margin: 70px 0 34px; font-family: var(--font-serif); font-size: clamp(32px, 3vw, 47px); font-variation-settings: "SOFT" 65, "WONK" 1, "opsz" 72; font-weight: 560; line-height: .9; letter-spacing: -.045em; }
 .previewPaper > div { font-family: var(--font-serif); font-size: 16px; line-height: 1.75; white-space: pre-wrap; }
-.tone_ink { background: #232a30; color: #ebe7de; }
-.tone_rose { background: #cda9a0; color: #3b2422; }
-.tone_blue { background: #a9bac2; color: #26363b; }
-.tone_sage { background: #8e9883; color: #172017; }
-.tone_clay { background: #b97856; color: #2f1d15; }
+.tone_ink { --preview-surface: #232a30; color: #ebe7de; }
+.tone_rose { --preview-surface: #cda9a0; color: #3b2422; }
+.tone_blue { --preview-surface: #a9bac2; color: #26363b; }
+.tone_sage { --preview-surface: #8e9883; color: #172017; }
+.tone_clay { --preview-surface: #b97856; color: #2f1d15; }
+
+.surface_paper {
+  background:
+    repeating-linear-gradient(96deg, rgba(255,255,255,.035) 0 1px, transparent 1px 11px),
+    radial-gradient(rgba(40,36,28,.08) .5px, transparent .7px) 0 0 / 5px 5px,
+    var(--preview-surface);
+}
+
+.surface_plain { background: var(--preview-surface); }
+
+.surface_notes {
+  padding-left: 54px;
+  background:
+    linear-gradient(90deg, transparent 38px, color-mix(in srgb, #b96e69 48%, transparent) 38px 39px, transparent 39px),
+    repeating-linear-gradient(to bottom, transparent 0 31px, color-mix(in srgb, currentColor 14%, transparent) 31px 32px),
+    color-mix(in srgb, var(--preview-surface) 90%, #fff8df);
+}
+
+.lettering_typewriter h2,
+.lettering_typewriter > div {
+  font-family: var(--font-typewriter);
+  font-variation-settings: normal;
+  font-weight: 400;
+  letter-spacing: .015em;
+}
+
+.lettering_typewriter h2 { font-size: clamp(28px, 2.7vw, 40px); line-height: 1.08; }
+
+.lettering_handwritten h2,
+.lettering_handwritten > div {
+  font-family: var(--font-handwritten);
+  font-variation-settings: normal;
+}
+
+.lettering_handwritten h2 { font-size: clamp(42px, 4vw, 60px); font-weight: 600; line-height: .86; }
+.lettering_handwritten > div { font-size: 22px; font-weight: 480; line-height: 1.45; }
 
 .focusMode { padding: 0; }
 .focusMode .studioHeader,
